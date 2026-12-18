@@ -7,6 +7,8 @@ A single, standalone HTML dashboard that shows problem analytics (volumes, open/
 
 > This is a community project, not a supported Dynatrace product.
 
+![Example](./images/example.png)
+
 ## Requirements
 - **Node.js 18 or newer** (current LTS recommended) for the proxy and the snapshot builder. There is nothing to `npm install`.
   - Install: <https://nodejs.org/en/download> (macOS with Homebrew: `brew install node`). Check with `node --version`.
