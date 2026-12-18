@@ -1,0 +1,11 @@
+# Generated snapshots contain your problem data - never commit them
+problems-dashboard-snapshot.html
+*-snapshot.html
+
+# Local configuration (must never contain a token, but may contain cluster/environment details)
+dt-config.json
+
+# Environment files and logs
+.env
+*.log
+.DS_Store
