@@ -87,9 +87,12 @@ select,input[type=text],input[type=password],input[type=number],input[type=datet
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   html,body{height:auto!important;overflow:visible!important}
   #settings,#tip,#loadbar,#btnPdf,#btnRefresh,#btnSettings,.seg,#btnClear,#btnApplyCustom{display:none!important}
+  #btnShortAdv{display:none!important}
   .ms .panel{display:none!important}
   .card{break-inside:avoid}
 }
+#shortRows label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink);padding:2px 0}
+#shortRows input{width:76px;text-align:right}
 table.common{width:100%;border-collapse:collapse;font-size:12px}
 table.common th{text-align:left;color:var(--muted);font-weight:600;border-bottom:2px solid var(--line);padding:4px 6px;white-space:nowrap}
 table.common td{border-bottom:1px solid var(--line);padding:4px 6px;vertical-align:top}
@@ -150,9 +153,18 @@ table.diag td:first-child{color:var(--muted);width:42%}
       <span class="panel" id="catPanel"></span>
     </span>
   </label>
-  <label style="flex-direction:row;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)" title="Removes closed problems that lasted: Availability ≤ 3 min; Slowdown, Error, Resource ≤ 5 min. Open problems are never removed.">
-    <input type="checkbox" id="fShort" checked> Exclude short-lived problems (Availability ≤ 3 min; Slowdown/Error/Resource ≤ 5 min)
-  </label>
+  <span class="ms" id="msShort" style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+    <label style="flex-direction:row;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)" title="Removes closed problems that lasted no longer than the limit set for their severity. Open problems are never removed.">
+      <input type="checkbox" id="fShort" checked> Exclude short-lived problems <span id="shortSum" style="color:var(--muted)"></span>
+    </label>
+    <button type="button" id="btnShortAdv" style="padding:2px 8px;font-size:12px">Advanced ▾</button>
+    <span class="panel" id="shortPanel" style="min-width:300px;white-space:normal">
+      <b>Exclude closed problems lasting up to…</b>
+      <div class="sub" style="color:var(--muted);font-size:11px;margin:2px 0 6px">Duration ≤ limit (in minutes) is excluded. Leave a box empty to keep every problem of that severity. Applies whenever “Exclude short-lived problems” is ticked.</div>
+      <div id="shortRows"></div>
+      <div style="display:flex;gap:8px;margin-top:8px"><button type="button" id="btnShortReset">Reset to defaults</button><button type="button" id="btnShortClose" class="primary">Done</button></div>
+    </span>
+  </span>
   <label style="flex-direction:row;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)" title="Keeps only problems that STARTED Monday–Friday within the hours chosen (browser time zone). Start is inclusive, end exclusive.">
     <input type="checkbox" id="fBiz"> Only problems started in business hours (Mon–Fri)
     <input type="time" id="fBizStart" value="08:00" disabled style="padding:2px 4px"> – <input type="time" id="fBizEnd" value="18:00" disabled style="padding:2px 4px">
@@ -203,6 +215,16 @@ table.diag td:first-child{color:var(--muted);width:42%}
         <select id="fCommon"><option value="title">Problem title (with top impacted entities)</option><option value="pair">Problem title + impacted entity</option></select></label>
     </div>
     <div id="tblCommon" style="overflow:auto"></div>
+  </div>
+  <div class="card c12" style="grid-column:span 12" id="cNoisy">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+      <div><h2>Noisy problems</h2><div class="sub" id="noisySub"></div></div>
+      <label style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;display:flex;flex-direction:column;gap:3px">Group by
+        <select id="fNoisy"><option value="title">Problem title (with top impacted entities)</option><option value="pair">Problem title + impacted entity</option></select></label>
+    </div>
+    <div id="noisySum" style="display:flex;flex-wrap:wrap;gap:6px 16px;margin:6px 0 8px"></div>
+    <div class="sub" id="noisyTblNote"></div>
+    <div id="tblNoisy" style="overflow:auto"></div>
   </div>
   <div class="note" id="defNote"></div>
 </main>
@@ -450,8 +472,8 @@ function validDuration(p){return p.closed&&p.start!=null&&p.end!=null&&p.end>=p.
 // Short-lived "noise" problems: closed, valid duration <= threshold for the problem's severity.
 // Slowdown = PERFORMANCE, Resource = RESOURCE_CONTENTION. Open problems have no duration and are never removed.
 const SHORT_MAX_MIN={AVAILABILITY:3,PERFORMANCE:5,ERROR:5,RESOURCE_CONTENTION:5};
-function isShortLived(p){
-  const lim=SHORT_MAX_MIN[p.sev];if(lim==null)return false;
+function isShortLived(p,limits){
+  const lim=(limits||SHORT_MAX_MIN)[p.sev];if(lim==null||!(lim>=0))return false;
   const du=validDuration(p);return du!=null&&du<=lim*60000;
 }
 // Business hours (browser-local time zone): Monday-Friday, from startMin (inclusive) to endMin (exclusive), minutes since 00:00.
@@ -471,7 +493,7 @@ function isBusinessTime(ts,startMin,endMin){
 function applyFilters(all,f){
   const catAll=f.cats.size>=ALL_SEV.length;
   return all.filter(p=>{
-    if(f.dropShort&&isShortLived(p))return false;
+    if(f.dropShort&&isShortLived(p,f.shortMax))return false;
     if(f.biz&&!isBusinessTime(p.start,f.biz.startMin,f.biz.endMin))return false;
     if(!catAll&&!f.cats.has(p.sev))return false;
     if(f.basis==='started')return p.start!=null&&p.start>=f.fromMs&&p.start<=f.toMs;
@@ -608,7 +630,7 @@ const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;$('tz').textContent=tz
 const fmtDT=ts=>new Date(ts).toLocaleString([], {year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
 const state={
-  cfg:null,common:'title',res:'auto',dropShort:true,biz:false,bizStart:8*60,bizEnd:18*60,tf:'30d',basis:'started',mz:'',scope:new Map(),zoneListing:null,cats:new Set(ALL_SEV),unknown:false,hidden:new Set(),mttrBars:'resolved',
+  cfg:null,common:'title',noisyMode:'title',res:'auto',dropShort:true,shortMax:Object.assign({},SHORT_MAX_MIN),biz:false,bizStart:8*60,bizEnd:18*60,tf:'30d',basis:'started',mz:'',scope:new Map(),zoneListing:null,cats:new Set(ALL_SEV),unknown:false,hidden:new Set(),mttrBars:'resolved',
   data:null,cache:new Map(),loadId:0,abort:null,zones:new Map(),zoneSource:'none',
   diag:{status:'idle',http:null,lastOk:null,retrieved:null,pagination:'–',error:null,zoneNote:'–'},log:[]
 };
@@ -947,7 +969,7 @@ function drawBars(hostId,res,color,noun){
 /* ----- main render ----- */
 function activeFilter(){
   const d=state.data;
-  return{fromMs:d.range.fromMs,toMs:d.range.toMs,basis:state.basis,cats:state.cats,dropShort:state.dropShort,biz:state.biz?{startMin:state.bizStart,endMin:state.bizEnd}:null,emulateNative:!!state.snap};
+  return{fromMs:d.range.fromMs,toMs:d.range.toMs,basis:state.basis,cats:state.cats,dropShort:state.dropShort,shortMax:state.shortMax,biz:state.biz?{startMin:state.bizStart,endMin:state.bizEnd}:null,emulateNative:!!state.snap};
 }
 function render(){
   banners();
@@ -955,7 +977,7 @@ function render(){
   Object.values(cards).forEach(c=>c.classList.toggle('incomplete',!!(d&&!d.complete)));
   if(!d){
     Object.values(cards).forEach(c=>{c.querySelector('.v').textContent='–';c.querySelector('.sub').textContent='';});
-    $('tblCommon').innerHTML='';$('commonSub').textContent='';
+    $('tblCommon').innerHTML='';$('commonSub').textContent='';$('tblNoisy').innerHTML='';$('noisySub').textContent='';$('noisySum').innerHTML='';$('noisyTblNote').textContent='';
     ['Trend','Mttr'].forEach(k=>$('ch'+k).innerHTML='<div class="empty">No data loaded'+(state.cfg?'':' – open “Connection &amp; diagnostics” to connect')+'.</div>');
     $('chRoot').innerHTML=$('chAff').innerHTML=$('chTrend').innerHTML;
     $('defNote').textContent='';$('rootNote').textContent='';
@@ -971,7 +993,7 @@ function render(){
   set(cards.kMttr,K.medianMs==null?'n/a':fmtDur(K.medianMs),'median of '+K.validN.toLocaleString()+' closed problems'+(K.invalid?' ('+K.invalid+' excluded: invalid timestamps)':''));
   drawTrend(T);drawMttr(T);
   const root=topEntities(sub,'root',state.unknown),aff=topEntities(sub,'aff');
-  drawCommon(sub);
+  drawCommon(sub);drawNoisy(d,f);
   drawBars('chRoot',root,COL.root,'Problems');drawBars('chAff',aff,COL.aff,'Distinct problems');
   $('rootNote').textContent=root.unknown+' problem'+(root.unknown===1?'':'s')+' with no root cause entity (“Unknown / Not identified”)'+(state.unknown?' – shown in the ranking.':' – not shown in the ranking.');
   const defs={
@@ -979,19 +1001,34 @@ function render(){
     closed:'<b>Reporting definition:</b> a problem counts if it is <i>closed</i> with an end time inside the timeframe. Open problems are excluded by definition.',
     native:'<b>Reporting definition:</b> every problem returned by the Dynatrace API for the timeframe (start OR end inside the window). “Opened in period” bars only include problems that started inside the window'+(T.outsideStart?' ('+T.outsideStart+' problems started earlier and are not drawn there)':'')+'.'
   };
-  $('defNote').innerHTML=defs[state.basis]+(f.dropShort?'<br><b>Short-lived problems excluded:</b> '+shortN.toLocaleString()+' closed problem'+(shortN===1?'':'s')+' removed from every figure on this page (Availability ≤ 3 min; Slowdown, Error and Resource Contention ≤ 5 min). Untick “Exclude short-lived problems” to include them.':'')+(f.biz?'<br><b>Business-hours filter:</b> only problems that <i>started</i> Monday–Friday between '+esc($('fBizStart').value)+' and '+esc($('fBizEnd').value)+' ('+esc(tz)+') are included; '+bizN.toLocaleString()+' further problem'+(bizN===1?'':'s')+' started outside those hours or at a weekend and were removed from every figure.':'')+'<br><b>Window:</b> '+esc(fmtDT(f.fromMs))+' → '+esc(fmtDT(f.toMs))+' ('+esc(tz)+'). <b>Buckets:</b> '+T.B.unit+'. <b>Retrieved:</b> '+d.problems.length.toLocaleString()+' problems in '+d.pages+' page(s)'+(d.totalCount!=null?', API totalCount '+d.totalCount:'')+'; pagination '+(d.complete?'complete':'<b>INCOMPLETE</b>')+'. “Open/closed” is each problem\'s <i>current</i> status, not a historical snapshot. Median MTTR = median(end − start) over closed problems with valid timestamps; per-bucket medians use only problems resolved in that bucket. Management zones are not a partition: a problem can belong to several zones.';
+  $('defNote').innerHTML=defs[state.basis]+(f.dropShort?'<br><b>Short-lived problems excluded:</b> '+shortN.toLocaleString()+' closed problem'+(shortN===1?'':'s')+' removed from every figure on this page (duration limits: '+esc(shortDescr())+'). Untick “Exclude short-lived problems” to include them.':'')+(f.biz?'<br><b>Business-hours filter:</b> only problems that <i>started</i> Monday–Friday between '+esc($('fBizStart').value)+' and '+esc($('fBizEnd').value)+' ('+esc(tz)+') are included; '+bizN.toLocaleString()+' further problem'+(bizN===1?'':'s')+' started outside those hours or at a weekend and were removed from every figure.':'')+'<br><b>Window:</b> '+esc(fmtDT(f.fromMs))+' → '+esc(fmtDT(f.toMs))+' ('+esc(tz)+'). <b>Buckets:</b> '+T.B.unit+'. <b>Retrieved:</b> '+d.problems.length.toLocaleString()+' problems in '+d.pages+' page(s)'+(d.totalCount!=null?', API totalCount '+d.totalCount:'')+'; pagination '+(d.complete?'complete':'<b>INCOMPLETE</b>')+'. “Open/closed” is each problem\'s <i>current</i> status, not a historical snapshot. Median MTTR = median(end − start) over closed problems with valid timestamps; per-bucket medians use only problems resolved in that bucket. Management zones are not a partition: a problem can belong to several zones.';
 }
 
-function drawCommon(sub){
-  const mode=state.common,r=commonProblems(sub,mode,15),max=r.rows.length?r.rows[0].count:1;
+function drawCommon(sub){drawCommonTable(sub,state.common,'tblCommon','commonSub','No problems in the selected filters.');}
+function drawCommonTable(sub,mode,tblId,subId,emptyMsg){
+  const r=commonProblems(sub,mode,15),max=r.rows.length?r.rows[0].count:1;
   const ent=e=>e?esc(e.name||e.id)+' <small>'+esc(e.type||'')+(e.name?' · '+esc(e.id):'')+'</small>':'<small>(no impacted entity reported)</small>';
-  $('commonSub').textContent='Top '+r.rows.length+' of '+r.distinct.toLocaleString()+' '+(mode==='pair'?'title + entity combinations':'distinct titles')+' in the filtered set. '+(mode==='pair'?'A problem counts once per impacted entity it lists.':'Each problem counts once per title; impacted entities are counted per problem.');
-  if(!r.rows.length){$('tblCommon').innerHTML='<div class="empty">No problems in the selected filters.</div>';return;}
+  $(subId).textContent='Top '+r.rows.length+' of '+r.distinct.toLocaleString()+' '+(mode==='pair'?'title + entity combinations':'distinct titles')+' in the filtered set. '+(mode==='pair'?'A problem counts once per impacted entity it lists.':'Each problem counts once per title; impacted entities are counted per problem.');
+  if(!r.rows.length){$(tblId).innerHTML='<div class="empty">'+esc(emptyMsg)+'</div>';return;}
   const head='<tr><th>#</th><th>Problem title</th>'+(mode==='pair'?'<th>Impacted entity</th>':'<th>Top impacted entities</th>')+'<th class="n">Problems</th><th class="n">Open</th><th class="n">Median MTTR</th></tr>';
   const body=r.rows.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.title)+'</td><td>'+
     (mode==='pair'?ent(x.entity):(x.topEntities.length?x.topEntities.map(e=>esc(e.name||e.id)+' <small>×'+e.count+'</small>').join('<br>')+(x.distinctEntities>x.topEntities.length?'<br><small>+'+(x.distinctEntities-x.topEntities.length)+' more</small>':''):'<small>(none reported)</small>'))+
     '</td><td class="n">'+x.count.toLocaleString()+'<span class="bar" style="width:'+Math.max(2,Math.round(60*x.count/max))+'px"></span></td><td class="n">'+x.open.toLocaleString()+'</td><td class="n">'+esc(fmtDur(x.medianMs))+'</td></tr>').join('');
-  $('tblCommon').innerHTML='<table class="common">'+head+body+'</table>';
+  $(tblId).innerHTML='<table class="common">'+head+body+'</table>';
+}
+
+// "Noisy problems": the problems the short-lived rule matches, shown whether or not the exclusion is ticked.
+// They come from the same set as the rest of the report (timeframe, definition, category, business hours, scope).
+function drawNoisy(d,f){
+  const base=applyFilters(d.problems,Object.assign({},f,{dropShort:false}));
+  const noisy=base.filter(p=>isShortLived(p,f.shortMax));
+  const pct=base.length?(100*noisy.length/base.length):0;
+  const bySev=ALL_SEV.filter(k=>f.shortMax[k]!=null).map(k=>({k,n:noisy.filter(p=>p.sev===k).length}));
+  $('noisySub').innerHTML='Closed problems lasting no longer than the limits in <b>Advanced</b> ('+esc(shortDescr())+'). '+(f.dropShort?'<b>Currently excluded</b> from the rest of the report.':'<b>Currently included</b> in the rest of the report (the exclusion filter is off).');
+  $('noisySum').innerHTML=
+    '<div><span style="font-size:26px;font-weight:600;color:var(--navy)">'+noisy.length.toLocaleString()+'</span> <span class="sub">noisy problems · '+pct.toFixed(1)+'% of '+base.length.toLocaleString()+' in scope</span></div>'+
+    bySev.map(x=>'<div style="font-size:12px;align-self:center"><span style="color:var(--muted)">'+esc(SEV_LABEL[x.k])+' (≤ '+f.shortMax[x.k]+' min)</span> <b>'+x.n.toLocaleString()+'</b></div>').join('');
+  drawCommonTable(noisy,state.noisyMode,'tblNoisy','noisyTblNote',bySev.length?'No noisy problems for the current filters.':'No duration limits are set (Exclude short-lived problems › Advanced).');
 }
 
 /* ----- filters wiring ----- */
@@ -1019,6 +1056,7 @@ $('fTf').onchange=e=>{state.tf=e.target.value;$('customWrap').style.display=stat
 $('btnApplyCustom').onclick=()=>load(false);
 $('fBasis').onchange=e=>{state.basis=e.target.value;render();};
 $('fMz').onchange=e=>{state.mz=e.target.value;load(false);};
+$('fNoisy').onchange=e=>{state.noisyMode=e.target.value;render();};
 $('fCommon').onchange=e=>{state.common=e.target.value;render();};
 const toMin=v=>{const m=/^(\d{1,2}):(\d{2})$/.exec(v||'');return m?(+m[1])*60+(+m[2]):null;};
 function syncBiz(){
@@ -1028,11 +1066,27 @@ function syncBiz(){
   render();
 }
 ['fBiz','fBizStart','fBizEnd'].forEach(id=>$(id).onchange=syncBiz);
+const shortDescr=()=>ALL_SEV.filter(k=>state.shortMax[k]!=null).map(k=>SEV_LABEL[k]+' ≤ '+state.shortMax[k]+' min').join('; ')||'no limits set';
+function syncShort(){$('shortSum').textContent='('+shortDescr()+')';}
+function buildShortRows(){
+  $('shortRows').innerHTML=ALL_SEV.map(k=>'<label>'+esc(SEV_LABEL[k])+' <span><input type="number" min="0" step="0.5" data-sev="'+k+'" placeholder="none" value="'+(state.shortMax[k]!=null?state.shortMax[k]:'')+'"> min</span></label>').join('');
+  $('shortRows').querySelectorAll('input').forEach(i=>i.onchange=()=>{
+    const v=i.value.trim();
+    if(v===''||!(+v>=0))delete state.shortMax[i.dataset.sev];else state.shortMax[i.dataset.sev]=+v;
+    if(v!==''&&!(+v>=0))i.value='';
+    syncShort();render();
+  });
+}
+buildShortRows();syncShort();
+$('btnShortAdv').onclick=e=>{e.stopPropagation();$('msShort').classList.toggle('open');};
+$('btnShortClose').onclick=()=>$('msShort').classList.remove('open');
+$('btnShortReset').onclick=()=>{state.shortMax=Object.assign({},SHORT_MAX_MIN);buildShortRows();syncShort();render();};
+document.addEventListener('click',e=>{if(!$('msShort').contains(e.target))$('msShort').classList.remove('open');});
 $('fShort').onchange=e=>{state.dropShort=e.target.checked;render();};
 $('fUnknown').onchange=e=>{state.unknown=e.target.checked;render();};
 $('btnClear').onclick=()=>{
   const reload=state.tf!=='30d'||state.mz!=='';
-  state.tf='30d';state.basis='started';state.mz='';state.cats=new Set(ALL_SEV);state.unknown=false;state.hidden.clear();state.dropShort=true;$('fShort').checked=true;state.res='auto';state.biz=false;state.bizStart=480;state.bizEnd=1080;$('fBiz').checked=false;$('fBizStart').value='08:00';$('fBizEnd').value='18:00';$('fBizStart').disabled=$('fBizEnd').disabled=true;
+  state.tf='30d';state.basis='started';state.mz='';state.cats=new Set(ALL_SEV);state.unknown=false;state.hidden.clear();state.dropShort=true;$('fShort').checked=true;state.shortMax=Object.assign({},SHORT_MAX_MIN);buildShortRows();syncShort();state.res='auto';state.biz=false;state.bizStart=480;state.bizEnd=1080;$('fBiz').checked=false;$('fBizStart').value='08:00';$('fBizEnd').value='18:00';$('fBizStart').disabled=$('fBizEnd').disabled=true;
   $('fTf').value='30d';$('customWrap').style.display='none';$('fBasis').value='started';$('fMz').value='';$('fUnknown').checked=false;syncCats();
   reload?load(false):render();
 };
